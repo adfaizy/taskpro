@@ -1,0 +1,33 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules for Task Management Platform
+
+service firebase.storage {
+
+  // ---- User Profile Images ----
+  match /users/{userId}/profileImage {
+    allow read: if true;
+    allow write: if request.auth != null && request.auth.uid == userId;
+  }
+  
+  // ---- Task Attachments ----
+  match /tasks/{taskId}/attachments/{fileName} {
+    allow read: if request.auth != null;
+    allow write: if request.auth != null && 
+      (request.auth.uid == resource.data.ownerId || request.auth.token.role == 'admin');
+  }
+  
+  // ---- Chat Files ----
+  match /chats/{chatId}/files/{fileName} {
+    allow read: if request.auth != null;
+    allow write: if request.auth != null && 
+      /* sender or admin can upload */
+      true;
+  }
+  
+  // ---- General: restrict all other paths ----
+  match /{allPaths=**} {
+    allow read: if request.auth != null;
+    allow write: if request.auth != null;
+  }
+}

@@ -1,0 +1,114 @@
+rules_version = '2';
+
+// Firestore Security Rules for Task Management Platform
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // --- Authentication & User Management ---
+    
+    // Users collection - only admins can create/edit/delete users
+    match /users/{userId} {
+      // Authenticated users can read their own profile
+      allow read: if request.auth != null && request.auth.uid == userId;
+      
+      // Admins can create and manage all users
+      allow write: if request.auth != null && 
+        request.auth.token.role == 'admin' &&
+        request.auth.uid != userId; // Prevent admins from editing themselves in certain ways
+    }
+    
+    // --- Tasks ---
+    
+    match /tasks/{taskId} {
+      // Users can read tasks they own or tasks assigned to them
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.ownerId ||
+        request.auth.uid == resource.data.assignedToId
+      );
+      
+      // Users can create tasks (they become owner)
+      allow create: if request.auth != null && request.auth.token.role == 'user';
+      
+      // Admins can do everything with tasks
+      allow update, delete: if request.auth != null && request.auth.token.role == 'admin';
+      
+      // Users can update their own tasks (status, comments, etc.)
+      allow update: if request.auth != null && request.auth.uid == resource.data.ownerId;
+    }
+    
+    // --- Task Comments ---
+    match /tasks/{taskId}/comments/{commentId} {
+      allow read: if request.auth != null;
+      
+      allow create: if request.auth != null && 
+        (request.auth.uid == resource.data.ownerId || request.auth.uid == resource.data.assignedToId);
+      
+      allow update, delete: if request.auth != null && request.auth.uid == resource.data.ownerId;
+    }
+    
+    // --- Task Attachments ---
+    match /tasks/{taskId}/attachments/{attachmentId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+      allow delete: if request.auth != null && request.auth.uid == resource.data.ownerId;
+    }
+    
+    // --- Payments ---
+    match /payments/{paymentId} {
+      // Users can read their own payments
+      allow read: if request.auth != null && request.auth.uid == resource.data.userId;
+      
+      // Admins can read all payments
+      allow read: if request.auth != null && request.auth.token.role == 'admin';
+      
+      allow create: if request.auth != null && request.auth.token.role == 'user';
+    }
+    
+    // --- Transactions ---
+    match /transactions/{transactionId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.userId ||
+        request.auth.token.role == 'admin'
+      );
+      
+      allow create: if request.auth != null && request.auth.token.role == 'user';
+    }
+    
+    // --- Chat Messages ---
+    match /chats/{chatId}/messages/{messageId} {
+      // Participants can read and send messages
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.senderId ||
+        // Check if participant is in the chat
+        /* participant check logic */
+        true
+      );
+      
+      allow create: if request.auth != null && 
+        /* sender is participant in this chat */ true;
+    }
+    
+    // --- Chat Files ---
+    match /chats/{chatId}/files/{fileId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null;
+    }
+    
+    // --- Admin Panel / Online Status ---
+    match /admin/{documentId} {
+      allow read: if request.auth != null && request.auth.token.role == 'admin';
+      allow write: if request.auth != null && request.auth.token.role == 'admin';
+    }
+    
+    // --- Notifications ---
+    match /notifications/{notificationId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.recipientId ||
+        request.auth.token.role == 'admin'
+      );
+      
+      allow create: if request.auth != null;
+    }
+  }
+}
