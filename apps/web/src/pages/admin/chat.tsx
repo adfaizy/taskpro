@@ -1,151 +1,182 @@
-import { useAuth } from "../contexts/AuthContext";
-import { Box, Card, Text, Button, Select, MenuItem, ListItem, ListItemText, Divider } from "@mui/material";
-import { useState, useEffect } from "react";
-import { collection, onSnapshot, query, where, doc, sendMessage } from "firebase/firestore";
-import { db, messaging } from "../lib/firebase";
+import { useEffect, useRef, useState, FormEvent } from "react";
+import {
+  Alert,
+  Avatar,
+  Badge,
+  Box,
+  Button,
+  Card,
+  List,
+  ListItemAvatar,
+  ListItemButton,
+  ListItemText,
+  TextField,
+  Typography,
+} from "@mui/material";
+import SendIcon from "@mui/icons-material/Send";
+import { addDoc, collection, doc, orderBy, query, serverTimestamp, setDoc } from "firebase/firestore";
+import Layout from "../../components/Layout";
+import { useAuth } from "../../contexts/AuthContext";
+import { db } from "../../lib/firebase";
+import { formatTime } from "../../lib/format";
+import { useCollection } from "../../lib/useCollection";
+import { usePresence } from "../../lib/usePresence";
 
-const AdminChat = () => {
+/** One-to-one chats are stored at chats/{uidA_uidB} (uids sorted), with messages in a subcollection. */
+const chatIdFor = (a: string, b: string) => [a, b].sort().join("_");
+
+const ChatContent = () => {
   const { userProfile } = useAuth();
-  const [chats, setChats] = useState<any[]>([]);
-  const [selectedChat, setSelectedChat] = useState<string | null>(null);
-  const [messages, setMessages] = useState<any[]>([]);
+  const me = userProfile!.uid;
+  const users = useCollection(() => collection(db, "users"), []);
+  const presence = usePresence();
+  const [recipientId, setRecipientId] = useState<string | null>(null);
   const [newMessage, setNewMessage] = useState("");
-  const [recipientId, setRecipientId] = useState<string>("");
-  const [isTyping, setIsTyping] = useState(false);
+  const [sendError, setSendError] = useState("");
+  const bottomRef = useRef<HTMLDivElement>(null);
 
-  // Fetch chats
+  const chatId = recipientId ? chatIdFor(me, recipientId) : null;
+  const messages = useCollection(
+    () => (chatId ? query(collection(db, "chats", chatId, "messages"), orderBy("timestamp", "asc")) : null),
+    [chatId]
+  );
+
   useEffect(() => {
-    if (!userProfile) return;
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.data.length]);
 
-    const userChatsQuery = query(collection(db, "chats"), where("participants", arrayContains, userProfile.uid));
-    const unsub = onSnapshot(userChatsQuery, (snapshot) => {
-      const chatList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setChats(chatList);
-    });
+  const others = users.data.filter((u) => u.id !== me);
+  const recipient = others.find((u) => u.id === recipientId);
 
-    return () => unsub();
-  }, [userProfile]);
+  const sendNewMessage = async (e: FormEvent) => {
+    e.preventDefault();
+    const text = newMessage.trim();
+    if (!text || !chatId || !recipientId) return;
 
-  // Fetch messages for selected chat
-  useEffect(() => {
-    if (!selectedChat) {
-      setMessages([]);
-      return;
-    }
-
-    const messagesRef = collection(db, "chats", selectedChat, "messages");
-    const messagesQuery = query(messagesRef, orderBy("timestamp", "asc"));
-    const unsub = onSnapshot(messagesQuery, (snapshot) => {
-      const msgList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setMessages(msgList);
-    });
-
-    return () => unsub();
-  }, [selectedChat]);
-
-  const sendNewMessage = async () => {
-    if (!newMessage.trim() || !recipientId) return;
-
+    setSendError("");
     try {
-      await addDoc(collection(db, "chats", selectedChat, "messages"), {
-        text: newMessage,
-        senderId: userProfile?.uid,
+      await setDoc(
+        doc(db, "chats", chatId),
+        { participants: [me, recipientId], lastMessage: text, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      await addDoc(collection(db, "chats", chatId, "messages"), {
+        text,
+        senderId: me,
         recipientId,
-        timestamp: new Date(),
+        timestamp: serverTimestamp(),
         type: "text",
       });
       setNewMessage("");
-    } catch (error) {
-      console.error("Error sending message:", error);
+    } catch (error: any) {
+      setSendError(error?.message || "Could not send the message.");
     }
   };
 
   return (
-    <Box sx={{ px: 2, pb: 2 }}>
-      <Box sx={{ mb: 3 }}>
-        <Text variant="h5">Chat</Text>
-        {userProfile?.role === "admin" ? (
-          <>
-            <Select
-              onValueChange={(value) => {
-                setSelectedChat(value ? value.id : null);
-                setMessages([]);
-              }}
-            >
-              <MenuItem value="">
-                <Box sx={{ pt: 2 }}>Select a user...</Box>
-              </MenuItem>
-              {chats.map((chat) => (
-                <MenuItem key={chat.id} value={chat.id}>
-                  <Box sx={{ pt: 2 }}>
-                    {chat.participants?.map((p: any) => p.uid !== userProfile?.uid ? p.displayName || p.email : null)}
-                  </Box>
-                </MenuItem>
-              ))}
-            </Select>
-          </>
-        ) : (
-          <Text sx={{ color: "error" }}>Access denied</Text>
-        )}
-      </Box>
+    <>
+      <Typography variant="h4" sx={{ mb: 3 }}>
+        Chat
+      </Typography>
 
-      {/* Chat Area */}
-      {selectedChat && (
-        <Box sx={{ pt: 1, height: "400px", overflowY: "auto" }}>
-          {messages.map((msg) => (
-            <Box
-              key={msg.id}
-              sx={{ pt: 1, display: "flex", justifyContent: msg.senderId === userProfile?.uid ? "flex-end" : "flex-start" }}
-            >
-              <Box sx={{ maxWidth: "70%", padding: 1, borderRadius: 1, backgroundColor: "#e3f2fd" }}>
-                <Text>{msg.text}</Text>
-                <Text sx={{ fontSize: 10, color: "gray" }}>{new Date(msg.timestamp).toLocaleTimeString()}</Text>
+      {(users.error || messages.error || sendError) && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {users.error || messages.error || sendError}
+        </Alert>
+      )}
+
+      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "280px 1fr" } }}>
+        <Card>
+          <List dense>
+            {others.map((user) => (
+              <ListItemButton key={user.id} selected={user.id === recipientId} onClick={() => setRecipientId(user.id)}>
+                <ListItemAvatar>
+                  <Badge
+                    variant="dot"
+                    color="success"
+                    invisible={!presence[user.id]?.online}
+                    overlap="circular"
+                    anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+                  >
+                    <Avatar>{(user.displayName || user.email || "?").charAt(0).toUpperCase()}</Avatar>
+                  </Badge>
+                </ListItemAvatar>
+                <ListItemText
+                  primary={user.displayName || user.email}
+                  secondary={presence[user.id]?.online ? "Online" : "Offline"}
+                />
+              </ListItemButton>
+            ))}
+            {others.length === 0 && (
+              <Typography sx={{ p: 2 }} color="text.secondary">
+                No other users yet
+              </Typography>
+            )}
+          </List>
+        </Card>
+
+        <Card sx={{ display: "flex", flexDirection: "column", height: 520 }}>
+          {recipient ? (
+            <>
+              <Box sx={{ p: 2, borderBottom: "1px solid #eee" }}>
+                <Typography variant="subtitle1">{recipient.displayName || recipient.email}</Typography>
               </Box>
-            </Box>
-          ))}
-          {messages.length === 0 && <Text>No messages yet</Text>}
-        </Box>
-      )}
-
-      {/* Message Input */}
-      {selectedChat && (
-        <Box sx={{ pt: 2, display: "flex", borderTop: "1px solid #eee" }}>
-          <Select
-            value={recipientId || ""}
-            onChange={(e) => setRecipientId(e.target.value as string)}
-            sx={{ flexGrow: 1, mr: 1 }}
-          >
-            <MenuItem value="">
-              <Box sx={{ pt: 2 }}>Recipient</Box>
-            </MenuItem>
-            {chats.map((chat) => {
-              const otherParticipant = chat.participants?.find((p: any) => p.uid !== userProfile?.uid);
-              return (
-                <MenuItem key={chat.id} value={chat.id}>
-                  <Box sx={{ pt: 2 }}>
-                    {otherParticipant?.displayName || otherParticipant?.email}
-                  </Box>
-                </MenuItem>
-              );
-            })}
-          </Select>
-          <Button variant="outlined" onClick={sendNewMessage}>Send</Button>
-          <InputBase
-            placeholder="Type a message..."
-            value={newMessage}
-            onChange={(e) => setNewMessage(e.target.value)}
-            sx={{ flexGrow: 1 }}
-          />
-        </Box>
-      )}
-    </Box>
+              <Box sx={{ flexGrow: 1, overflowY: "auto", p: 2 }}>
+                {messages.data.map((msg) => {
+                  const mine = msg.senderId === me;
+                  return (
+                    <Box key={msg.id} sx={{ display: "flex", justifyContent: mine ? "flex-end" : "flex-start", mb: 1 }}>
+                      <Box
+                        sx={{
+                          maxWidth: "70%",
+                          px: 1.5,
+                          py: 1,
+                          borderRadius: 2,
+                          bgcolor: mine ? "primary.main" : "grey.200",
+                          color: mine ? "primary.contrastText" : "text.primary",
+                        }}
+                      >
+                        <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
+                          {msg.text}
+                        </Typography>
+                        <Typography variant="caption" sx={{ opacity: 0.7 }}>
+                          {formatTime(msg.timestamp)}
+                        </Typography>
+                      </Box>
+                    </Box>
+                  );
+                })}
+                {messages.data.length === 0 && !messages.loading && (
+                  <Typography color="text.secondary">No messages yet. Say hello!</Typography>
+                )}
+                <div ref={bottomRef} />
+              </Box>
+              <Box component="form" onSubmit={sendNewMessage} sx={{ display: "flex", gap: 1, p: 2, borderTop: "1px solid #eee" }}>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="Type a message..."
+                  value={newMessage}
+                  onChange={(e) => setNewMessage(e.target.value)}
+                />
+                <Button type="submit" variant="contained" endIcon={<SendIcon />} disabled={!newMessage.trim()}>
+                  Send
+                </Button>
+              </Box>
+            </>
+          ) : (
+            <Box sx={{ m: "auto", color: "text.secondary" }}>Select a user to start chatting</Box>
+          )}
+        </Card>
+      </Box>
+    </>
   );
 };
+
+const AdminChat = () => (
+  <Layout adminOnly>
+    <ChatContent />
+  </Layout>
+);
 
 export default AdminChat;
