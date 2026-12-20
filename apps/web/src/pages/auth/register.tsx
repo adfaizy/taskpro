@@ -1,43 +1,70 @@
-import { Box, Card, Text, InputBase, Button } from "@mui/material";
-import { useAuth } from "../contexts/AuthContext";
+import { useEffect, useState, FormEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/router";
+import { Alert, Box, Button, TextField } from "@mui/material";
+import { useAuth } from "../../contexts/AuthContext";
+import AuthCard from "../../components/AuthCard";
 
 const RegisterPage = () => {
-  const [email, setEmail] = "";
-  const [password, setPassword] = "";
-  const [displayName, setDisplayName] = "";
-  const { signUp } = useAuth();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const { signUp, userProfile } = useAuth();
+  const router = useRouter();
 
-  const handleRegister = async () => {
-    await signUp(email, password, displayName);
+  useEffect(() => {
+    if (userProfile) router.replace("/user/dashboard");
+  }, [userProfile, router]);
+
+  const handleRegister = async (e: FormEvent) => {
+    e.preventDefault();
+    setError("");
+    if (password.length < 6) {
+      setError("Password must be at least 6 characters.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await signUp(email, password, displayName.trim());
+    } catch (err: any) {
+      setError(err?.message || "Registration failed.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
-    <Box sx={{ px: 2, pb: 2, pt: 50, minHeight: "100vh" }}>
-      <Card sx={{ p: 3, width: "100%", maxWidth: 400, margin: "auto" }}>
-        <Text variant="h6" sx={{ textAlign: "center", mb: 3 }}>Create Account</Text>
-        <InputBase
-          placeholder="Display Name"
-          sx={{ mb: 2, width: "100%" }}
+    <AuthCard title="Create Account">
+      <Box component="form" onSubmit={handleRegister} sx={{ display: "grid", gap: 2 }}>
+        {error && <Alert severity="error">{error}</Alert>}
+        <TextField label="Display Name" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+        <TextField
+          label="Email"
+          type="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          autoComplete="email"
         />
-        <InputBase
-          placeholder="Email"
-          sx={{ mb: 2, width: "100%" }}
-        />
-        <InputBase
-          placeholder="Password"
+        <TextField
+          label="Password"
           type="password"
-          sx={{ mb: 3, width: "100%" }}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+          autoComplete="new-password"
+          helperText="At least 6 characters"
         />
-        <Button variant="contained" onClick={handleRegister} sx={{ width: "100%", mb: 2 }}>
-          Register
+        <Button type="submit" variant="contained" disabled={submitting}>
+          {submitting ? "Creating account..." : "Register"}
         </Button>
-        <Button variant="outlined" sx={{ width: "100%" }}>
-          <Text href="javascript:void(0)" onClick={() => {}}>
-            Already have an account? Sign in
-          </Text>
+        <Button variant="outlined" component={Link} href="/auth/login">
+          Already have an account? Sign in
         </Button>
-      </Card>
-    </Box>
+      </Box>
+    </AuthCard>
   );
 };
 

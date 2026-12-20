@@ -1,37 +1,44 @@
-import { Box, Card, Text, Button } from "@mui/material";
+import Link from "next/link";
+import { Box, Button, CircularProgress, Typography } from "@mui/material";
 import { useAuth } from "../contexts/AuthContext";
+import AuthCard from "../components/AuthCard";
 
 const HomePage = () => {
-  const { userProfile } = useAuth();
+  const { userProfile, loading, isAdmin } = useAuth();
+
+  if (loading) {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", pt: 10 }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
 
   return (
-    <Box sx={{ px: 2, pb: 2, pt: 50, minHeight: "100vh", backgroundColor: "#f5f5f5" }}>
-      <Card sx={{ p: 3, width: "100%", maxWidth: 500, margin: "auto" }}>
-        <Text variant="h4" sx={{ textAlign: "center", mb: 3 }}>
-          {userProfile ? `Welcome back, ${userProfile.displayName || "User"}` : "Task Management Platform"}
-        </Text>
-        {userProfile ? (
-          <Button variant="contained" sx={{ width: "100%", mb: 2 }} onClick={() => {
-            // Navigate to user dashboard
-          }}>
-            Go to Dashboard
+    <AuthCard title={userProfile ? `Welcome back, ${userProfile.displayName || "User"}` : "Task Management Platform"}>
+      {userProfile ? (
+        <Button
+          variant="contained"
+          fullWidth
+          component={Link}
+          href={isAdmin() ? "/admin/dashboard" : "/user/dashboard"}
+        >
+          Go to Dashboard
+        </Button>
+      ) : (
+        <Box sx={{ display: "grid", gap: 2 }}>
+          <Typography color="text.secondary" sx={{ textAlign: "center" }}>
+            Create, assign and track tasks with your team.
+          </Typography>
+          <Button variant="contained" fullWidth component={Link} href="/auth/login">
+            Sign In
           </Button>
-        ) : (
-          <Box sx={{ pt: 3 }}>
-            <Button variant="contained" sx={{ width: "100%", mb: 2 }}>
-              <Text href="javascript:void(0)" onClick={() => {}}>
-                Sign In
-              </Text>
-            </Button>
-            <Button variant="outlined" sx={{ width: "100%" }}>
-              <Text href="javascript:void(0)" onClick={() => {}}>
-                Create Account
-              </Text>
-            </Button>
-          </Box>
-        )}
-      </Card>
-    </Box>
+          <Button variant="outlined" fullWidth component={Link} href="/auth/register">
+            Create Account
+          </Button>
+        </Box>
+      )}
+    </AuthCard>
   );
 };
 

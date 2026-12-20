@@ -1,50 +1,93 @@
+import { ReactNode, useEffect } from "react";
+import Link from "next/link";
+import { useRouter } from "next/router";
+import { AppBar, Toolbar, Box, Button, Typography, CircularProgress } from "@mui/material";
+import LogoutIcon from "@mui/icons-material/Logout";
 import { useAuth } from "../contexts/AuthContext";
-import { MenuItem, AppBar, Toolbar, Box, CssBaseline, Button } from "@mui/material";
-import { IconButton } from "@mui/material";
-import { LogoutIcon, MenuIcon } from "@mui/icons-material";
-import { useNavigate } from "react-router-dom";
 
-const Layout = ({ children }: { children: React.ReactNode }) => {
-  const { isAdmin, signOut } = useAuth();
-  const navigate = useNavigate();
+interface LayoutProps {
+  children: ReactNode;
+  /** Only admins may see this page. */
+  adminOnly?: boolean;
+}
 
-  // Check if user is not admin and try to access admin panel
+const adminLinks = [
+  { href: "/admin/dashboard", label: "Dashboard" },
+  { href: "/admin/users", label: "Users" },
+  { href: "/admin/tasks", label: "Tasks" },
+  { href: "/admin/payments", label: "Payments" },
+  { href: "/admin/chat", label: "Chat" },
+];
+
+/**
+ * Page shell for signed-in pages: top bar, navigation, and access control.
+ * Visitors who are not signed in go to the login page; non-admins are kept out of admin pages.
+ */
+const Layout = ({ children, adminOnly = false }: LayoutProps) => {
+  const { userProfile, loading, isAdmin, signOut } = useAuth();
+  const router = useRouter();
+
+  const allowed = Boolean(userProfile) && (!adminOnly || isAdmin());
+
   useEffect(() => {
-    if (!isAdmin() && window.location.pathname.startsWith("/admin")) {
-      navigate("/");
+    if (loading) return;
+    if (!userProfile) {
+      router.replace("/auth/login");
+    } else if (adminOnly && !isAdmin()) {
+      router.replace("/user/dashboard");
     }
-  }, [isAdmin, navigate]);
+  }, [loading, userProfile, adminOnly, isAdmin, router]);
+
+  const handleSignOut = async () => {
+    await signOut();
+    router.push("/auth/login");
+  };
+
+  if (loading || !allowed) {
+    return (
+      <Box sx={{ display: "flex", justifyContent: "center", pt: 10 }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
 
   return (
-    <div style={{ minHeight: "100vh" }}>
-      <AppBar position="fixed" style={{ zIndex: 1000, backgroundColor: "#1a73e8" }}>
-        <Toolbar>
-          <Box sx={{ flexGrow: 1 }}>
-            <h1 style={{ color: "white", margin: 0 }}>Task Management Platform</h1>
-          </Box>
-          <Box>
+    <Box sx={{ minHeight: "100vh" }}>
+      <AppBar position="sticky">
+        <Toolbar sx={{ gap: 1, flexWrap: "wrap" }}>
+          <Typography variant="h6" component={Link} href="/" sx={{ color: "inherit", textDecoration: "none", mr: 2 }}>
+            TaskPro
+          </Typography>
+          <Box sx={{ flexGrow: 1, display: "flex", gap: 0.5, flexWrap: "wrap" }}>
             {isAdmin() ? (
-              <>
-                <Button color="inherit" href="/admin/dashboard">
-                  Admin Panel
+              adminLinks.map((link) => (
+                <Button
+                  key={link.href}
+                  color="inherit"
+                  component={Link}
+                  href={link.href}
+                  sx={{ fontWeight: router.pathname === link.href ? 700 : 400 }}
+                >
+                  {link.label}
                 </Button>
-                <IconButton onClick={signOut} color="inherit">
-                  <LogoutIcon /> Sign Out
-                </IconButton>
-              </>
+              ))
             ) : (
-              <Button color="inherit" onClick={signOut}>
-                Sign Out
+              <Button color="inherit" component={Link} href="/user/dashboard">
+                My Tasks
               </Button>
             )}
           </Box>
+          <Typography variant="body2" sx={{ mr: 1, display: { xs: "none", sm: "block" } }}>
+            {userProfile?.displayName || userProfile?.email}
+          </Typography>
+          <Button color="inherit" onClick={handleSignOut} startIcon={<LogoutIcon />}>
+            Sign Out
+          </Button>
         </Toolbar>
       </AppBar>
 
-      <Box pt={6} pb={4} pl={4} pr={4}>
-        {children}
-      </Box>
-    </div>
+      <Box sx={{ p: { xs: 2, md: 4 }, maxWidth: 1200, mx: "auto" }}>{children}</Box>
+    </Box>
   );
 };
 

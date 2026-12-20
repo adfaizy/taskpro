@@ -1,200 +1,107 @@
-import { useAuth } from "../contexts/AuthContext";
-import { Box, Card, Text, Progress, Avatar, CircularProgress } from "@mui/material";
-import { useEffect, useState } from "react";
-import { collection, onSnapshot, query, where, getDocs, doc, setDoc, updateDoc } from "firebase/firestore";
-import { onValue, ref } from "firebase/database";
-import { useNavigate } from "react-router-dom";
+import { Alert, Avatar, Box, Card, Chip, List, ListItem, ListItemAvatar, ListItemText, Typography } from "@mui/material";
+import { collection } from "firebase/firestore";
+import Layout from "../../components/Layout";
+import StatCard from "../../components/StatCard";
+import { useAuth } from "../../contexts/AuthContext";
+import { db } from "../../lib/firebase";
+import { formatDate, statusColor } from "../../lib/format";
+import { useCollection } from "../../lib/useCollection";
+import { usePresence } from "../../lib/usePresence";
 
-const Dashboard = () => {
-  const { userProfile, isAdmin } = useAuth();
-  const navigate = useNavigate();
-  const [users, setUsers] = useState<any[]>([]);
-  const [tasks, setTasks] = useState<any[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
-  const [onlineUsers, setOnlineUsers] = useState<string[]>([]);
+const DashboardContent = () => {
+  const { userProfile } = useAuth();
+  const users = useCollection(() => collection(db, "users"), []);
+  const tasks = useCollection(() => collection(db, "tasks"), []);
+  const payments = useCollection(() => collection(db, "payments"), []);
+  const presence = usePresence();
 
-  // Fetch all users (admin only)
-  useEffect(() => {
-    if (!isAdmin()) return;
-
-    const usersQuery = query(collection(db, "users"));
-    const unsub = onSnapshot(usersQuery, (snapshot) => {
-      const userList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setUsers(userList);
-
-      // Extract online user IDs from Realtime Database
-      const onlineIds: string[] = [];
-      userList.forEach((user) => {
-        const statusRef = ref(dbRealtime, `status/${user.id}`);
-        onValue(statusRef, (snap) => {
-          if (snap.exists() && snap.val().online) {
-            onlineIds.push(user.id);
-          }
-        });
-      });
-      setOnlineUsers(onlineIds);
-    });
-
-    return () => unsub();
-  }, [isAdmin]);
-
-  // Fetch all tasks
-  useEffect(() => {
-    const tasksQuery = query(collection(db, "tasks"));
-    const unsub = onSnapshot(tasksQuery, (snapshot) => {
-      const taskList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setTasks(taskList);
-    });
-
-    return () => unsub();
-  }, []);
-
-  // Fetch all payments
-  useEffect(() => {
-    const paymentsQuery = query(collection(db, "payments"));
-    const unsub = onSnapshot(paymentsQuery, (snapshot) => {
-      const paymentList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setPayments(paymentList);
-    });
-
-    return () => unsub();
-  }, []);
-
-  // Real-time online status from Realtime Database
-  useEffect(() => {
-    const statusRef = ref(dbRealtime, "userStatus");
-    onValue(statusRef, (snap) => {
-      if (snap.exists()) {
-        const statusData = snap.val();
-        setOnlineUsers(Object.keys(statusData).filter(
-          (uid: string) => statusData[uid].online === true
-        ));
-      }
-    });
-  }, []);
-
-  const handleUserSuspend = async (userId: string) => {
-    await updateDoc(doc(db, "users", userId), { suspended: true });
-  };
-
-  const handleUserUnsuspend = async (userId: string) => {
-    await updateDoc(doc(db, "users", userId), { suspended: false });
-  };
+  const onlineUsers = users.data.filter((u) => presence[u.id]?.online);
+  const countStatus = (s: string) => tasks.data.filter((t) => (t.status || "pending") === s).length;
+  const pendingPayments = payments.data.filter((p) => p.status === "pending").length;
+  const error = users.error || tasks.error || payments.error;
 
   return (
-    <Box sx={{ padding: 2, mx: "auto" }}>
+    <>
       <Box sx={{ mb: 3 }}>
-        <Text variant="h4" sx={{ mb: 2 }}>
-          Admin Dashboard
-        </Text>
-        <Text sx={{ color: "gray" }}>Welcome, {userProfile?.email || "Admin"}</Text>
+        <Typography variant="h4">Admin Dashboard</Typography>
+        <Typography color="text.secondary">Welcome, {userProfile?.displayName || userProfile?.email || "Admin"}</Typography>
       </Box>
 
-      {/* Users Section */}
-      <Card sx={{ mb: 3, p: 2 }}>
-        <Text variant="h6">Users Management</Text>
-        <Box sx={{ pt: 1 }}>
-          <Box display="flex" justifyContent="space-between" mb={1}>
-            <Text>Total Users: {users.length}</Text>
-            <Text>Online: {onlineUsers.length}</Text>
-          </Box>
-          {users.map((user) => (
-            <Box key={user.id} sx={{ pt: 1, display: "flex", justifyContent: "space-between" }}>
-              <Box sx={{ flexGrow: 1 }}>
-                <Text>{user.displayName || user.email}</Text>
-                <Text sx={{ fontSize: 12, color: "gray" }}>{user.role}</Text>
-              </Box>
-              {user.role === "user" ? (
-                <>
-                  <Button
-                    variant="outlined"
-                    sx={{ mr: 1 }}
-                    onClick={() => handleUserSuspend(user.id)}
-                  >
-                    Suspend
-                  </Button>
-                  <Button
-                    variant="outlined"
-                    sx={{ mr: 1 }}
-                    onClick={() => handleUserUnsuspend(user.id)}
-                  >
-                    Unsuspend
-                  </Button>
-                </>
-              ) : (
-                <Text sx={{ color: "gray", fontSize: 12 }}>—</Text>
-              )}
-            </Box>
-          ))}
-        </Box>
-      </Card>
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
 
-      {/* Tasks Section */}
-      <Card sx={{ mb: 3, p: 2 }}>
-        <Text variant="h6">Tasks Overview</Text>
-        <Box sx={{ pt: 1 }}>
-          <Box display="flex" justifyContent="space-between" mb={1}>
-            <Text>Total Tasks: {tasks.length}</Text>
-          </Box>
-          {tasks.map((task) => (
-            <Box
-              key={task.id}
-              sx={{ pt: 1, borderBottom: "1px solid #eee", pb: 1 }}
-            >
-              <Text>{task.title}</Text>
-              <Text sx={{ fontSize: 12, color: "gray" }}>
-                {task.status} | {task.priority}
-              </Text>
-            </Box>
-          ))}
-        </Box>
-      </Card>
+      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" }, mb: 3 }}>
+        <StatCard label="Users" value={users.data.length} />
+        <StatCard label="Online now" value={onlineUsers.length} />
+        <StatCard label="Tasks" value={tasks.data.length} />
+        <StatCard label="Pending payments" value={pendingPayments} />
+      </Box>
 
-      {/* Payments Section */}
-      <Card sx={{ mb: 3, p: 2 }}>
-        <Text variant="h6">Payments Overview</Text>
-        <Box sx={{ pt: 1 }}>
-          <Box display="flex" justifyContent="space-between" mb={1}>
-            <Text>Total Payments: {payments.length}</Text>
+      <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" } }}>
+        <Card sx={{ p: 2 }}>
+          <Typography variant="h6">Tasks Overview</Typography>
+          <Box sx={{ display: "flex", gap: 1, my: 1, flexWrap: "wrap" }}>
+            <Chip label={`Pending: ${countStatus("pending")}`} color="warning" size="small" />
+            <Chip label={`In progress: ${countStatus("in-progress")}`} color="info" size="small" />
+            <Chip label={`Completed: ${countStatus("completed")}`} color="success" size="small" />
           </Box>
-          {payments.map((payment) => (
-            <Box
-              key={payment.id}
-              sx={{ pt: 1, borderBottom: "1px solid #eee", pb: 1 }}
-            >
-              <Text>{payment.type}: {payment.amount}</Text>
-              <Text sx={{ fontSize: 12, color: "gray" }}>{payment.status}</Text>
-            </Box>
-          ))}
-        </Box>
-      </Card>
+          <List dense>
+            {tasks.data.slice(0, 8).map((task) => (
+              <ListItem key={task.id} divider>
+                <ListItemText primary={task.title} secondary={`${task.status || "pending"} · ${task.priority || "—"}`} />
+              </ListItem>
+            ))}
+            {tasks.data.length === 0 && <Typography color="text.secondary">No tasks yet</Typography>}
+          </List>
+        </Card>
 
-      {/* Online Users Section */}
-      <Card sx={{ mb: 3, p: 2 }}>
-        <Text variant="h6">Online Users & Admins</Text>
-        <Box sx={{ pt: 1 }}>
-          {onlineUsers.map((uid) => (
-            <Box
-              key={uid}
-              sx={{ pt: 1, display: "flex", alignItems: "center", mb: 1 }}
-            >
-              <CircularProgress size={8} />
-              <Text sx={{ ml: 1 }}>{uid.substring(0, 8)}...</Text>
-            </Box>
-          ))}
-        </Box>
-      </Card>
-    </Box>
+        <Card sx={{ p: 2 }}>
+          <Typography variant="h6">Users &amp; Online Status</Typography>
+          <List dense>
+            {users.data.map((user) => {
+              const p = presence[user.id];
+              return (
+                <ListItem key={user.id} divider>
+                  <ListItemAvatar>
+                    <Avatar sx={{ bgcolor: p?.online ? "success.main" : "grey.400" }}>
+                      {(user.displayName || user.email || "?").charAt(0).toUpperCase()}
+                    </Avatar>
+                  </ListItemAvatar>
+                  <ListItemText
+                    primary={`${user.displayName || user.email}${user.role === "admin" ? " (admin)" : ""}`}
+                    secondary={p?.online ? "Online" : p?.lastSeen ? `Last seen ${formatDate(p.lastSeen)}` : "Offline"}
+                  />
+                  {user.suspended && <Chip label="Suspended" color="error" size="small" />}
+                </ListItem>
+              );
+            })}
+          </List>
+        </Card>
+
+        <Card sx={{ p: 2, gridColumn: { md: "1 / -1" } }}>
+          <Typography variant="h6">Recent Payments</Typography>
+          <List dense>
+            {payments.data.slice(0, 8).map((payment) => (
+              <ListItem key={payment.id} divider>
+                <ListItemText primary={`${payment.type}: ${payment.amount}`} secondary={formatDate(payment.createdAt)} />
+                <Chip label={payment.status} color={statusColor(payment.status)} size="small" />
+              </ListItem>
+            ))}
+            {payments.data.length === 0 && <Typography color="text.secondary">No payments yet</Typography>}
+          </List>
+        </Card>
+      </Box>
+    </>
   );
 };
+
+const Dashboard = () => (
+  <Layout adminOnly>
+    <DashboardContent />
+  </Layout>
+);
 
 export default Dashboard;

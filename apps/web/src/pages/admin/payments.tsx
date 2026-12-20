@@ -1,132 +1,187 @@
-import { useAuth } from "../contexts/AuthContext";
-import { Box, Card, Text, Button, Table, TableRow, TableChip } from "@mui/material";
-import { useState, useEffect } from "react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "../lib/firebase";
+import { useMemo, useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  Chip,
+  MenuItem,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { addDoc, collection, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import Layout from "../../components/Layout";
+import { useAuth } from "../../contexts/AuthContext";
+import { db } from "../../lib/firebase";
+import { formatDate, statusColor } from "../../lib/format";
+import { useCollection } from "../../lib/useCollection";
 
-const PaymentsManagement = () => {
+const PaymentsContent = () => {
   const { userProfile } = useAuth();
-  const [payments, setPayments] = useState<any[]>([]);
+  const payments = useCollection(() => collection(db, "payments"), []);
+  const users = useCollection(() => collection(db, "users"), []);
   const [filterStatus, setFilterStatus] = useState("all");
-  const [loading, setLoading] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
 
-  // Fetch payments
-  useEffect(() => {
-    if (!userProfile || userProfile.role !== "admin") return;
+  const userNames = useMemo(
+    () => Object.fromEntries(users.data.map((u: any) => [u.id, u.displayName || u.email || u.id])),
+    [users.data]
+  );
 
-    setLoading(true);
-    const paymentsRef = collection(db, "payments");
-    const q = filterStatus === "all"
-      ? paymentsRef
-      : query(paymentsRef, where("status", "==", filterStatus));
-    
-    const unsub = onSnapshot(q, (snapshot) => {
-      const paymentList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setPayments(paymentList);
-      setLoading(false);
-    });
+  const visible = payments.data.filter((p) => filterStatus === "all" || p.status === filterStatus);
 
-    return () => unsub();
-  }, [userProfile, filterStatus]);
-
-  const handleApprove = async (paymentId: string) => {
-    setLoading(true);
+  const handleApprove = async (payment: any) => {
+    setBusyId(payment.id);
+    setActionError("");
     try {
-      await updateDoc(doc(db, "payments", paymentId), { status: "approved" });
-      
-      // Record transaction
-      await addDoc(collection(db, "transactions"), {
-        userId: "", // Will be filled by Cloud Function or here
-        paymentId,
-        amount: 0, // Will be filled
-        type: "bank-transfer",
-        status: "paid",
-        createdAt: new Date(),
+      await updateDoc(doc(db, "payments", payment.id), {
+        status: "approved",
+        approvedAt: serverTimestamp(),
+        verifiedBy: userProfile?.uid ?? null,
       });
-      
-      setLoading(false);
-    } catch (error) {
-      console.error("Error approving payment:", error);
-      setLoading(false);
+      await addDoc(collection(db, "transactions"), {
+        userId: payment.userId ?? null,
+        paymentId: payment.id,
+        amount: payment.amount ?? 0,
+        currency: payment.currency ?? null,
+        type: payment.type ?? "bank-transfer",
+        status: "paid",
+        createdAt: serverTimestamp(),
+      });
+    } catch (error: any) {
+      setActionError(error?.message || "Could not approve the payment.");
+    } finally {
+      setBusyId(null);
     }
   };
 
-  const handleReject = async (paymentId: string) => {
-    setLoading(true);
+  const handleReject = async (payment: any) => {
+    setBusyId(payment.id);
+    setActionError("");
     try {
-      await updateDoc(doc(db, "payments", paymentId), { status: "rejected" });
-      setLoading(false);
-    } catch (error) {
-      console.error("Error rejecting payment:", error);
-      setLoading(false);
+      await updateDoc(doc(db, "payments", payment.id), { status: "rejected", rejectedAt: serverTimestamp() });
+    } catch (error: any) {
+      setActionError(error?.message || "Could not reject the payment.");
+    } finally {
+      setBusyId(null);
     }
   };
 
   return (
-    <Box sx={{ px: 2, pb: 2 }}>
-      <Box sx={{ mb: 3 }}>
-        <Text variant="h5">Payment Management</Text>
-        <Box sx={{ pt: 1, mb: 2 }}>
-          <Select
-            value={filterStatus}
-            onChange={(e: any) => setFilterStatus(e.target.value)}
-          >
-            <MenuItem value="all">All Payments</MenuItem>
-            <MenuItem value="pending">Pending</MenuItem>
-            <MenuItem value="paid">Paid</MenuItem>
-            <MenuItem value="failed">Failed</MenuItem>
-            <MenuItem value="refunded">Refunded</MenuItem>
-          </Select>
+    <>
+      <Box sx={{ mb: 3, display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 2 }}>
+        <Box>
+          <Typography variant="h4">Payment Management</Typography>
+          <Typography color="text.secondary">Showing {visible.length} of {payments.data.length}</Typography>
         </Box>
+        <TextField
+          select
+          size="small"
+          label="Status"
+          value={filterStatus}
+          onChange={(e) => setFilterStatus(e.target.value)}
+          sx={{ minWidth: 180 }}
+        >
+          <MenuItem value="all">All payments</MenuItem>
+          <MenuItem value="pending">Pending</MenuItem>
+          <MenuItem value="approved">Approved</MenuItem>
+          <MenuItem value="paid">Paid</MenuItem>
+          <MenuItem value="rejected">Rejected</MenuItem>
+          <MenuItem value="failed">Failed</MenuItem>
+          <MenuItem value="refunded">Refunded</MenuItem>
+        </TextField>
       </Box>
 
+      {(payments.error || actionError) && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {payments.error || actionError}
+        </Alert>
+      )}
+
       <Card sx={{ p: 2 }}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Type</TableCell>
-              <TableCell>Amount</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>User</TableCell>
-              <TableCell>Date</TableCell>
-              <TableCell>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          {payments.map((payment) => (
-            <TableRow key={payment.id}>
-              <TableCell>{payment.type}</TableCell>
-              <TableCell>{payment.amount}</TableCell>
-              <Chip label={payment.status} size="small" />
-              <TableCell>{payment.userId ? "User " + payment.userId.substring(0, 8) : "System"}</TableCell>
-              <TableCell>{payment.createdAt ? new Date(payment.createdAt).toLocaleDateString() : "N/A"}</TableCell>
-              <TableCell>
-                {payment.status === "pending" ? (
-                  <>
-                    <Button variant="outlined" onClick={() => handleApprove(payment.id)}>
-                      Approve
-                    </Button>
-                    <Button variant="outlined" onClick={() => handleReject(payment.id)}>
-                      Reject
-                    </Button>
-                  </>
-                ) : (
-                  <Text sx={{ color: "gray", fontSize: 12 }}>{payment.status}</Text>
-                )}
-              </TableCell>
-            </TableRow>
-          ))}
-          {payments.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={6}>No payments found</TableCell>
-            </TableRow>
-          )}
-        </Table>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Type</TableCell>
+                <TableCell>Amount</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell>User</TableCell>
+                <TableCell>Date</TableCell>
+                <TableCell align="right">Actions</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {visible.map((payment) => (
+                <TableRow key={payment.id} hover>
+                  <TableCell>{payment.type}</TableCell>
+                  <TableCell>
+                    {payment.amount} {payment.currency || ""}
+                  </TableCell>
+                  <TableCell>
+                    <Chip label={payment.status} color={statusColor(payment.status)} size="small" />
+                  </TableCell>
+                  <TableCell>
+                    {payment.userId ? userNames[payment.userId] || `User ${payment.userId.slice(0, 8)}` : "System"}
+                  </TableCell>
+                  <TableCell>{formatDate(payment.createdAt, "N/A")}</TableCell>
+                  <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                    {payment.status === "pending" ? (
+                      <>
+                        <Button
+                          size="small"
+                          variant="contained"
+                          color="success"
+                          disabled={busyId === payment.id}
+                          onClick={() => handleApprove(payment)}
+                          sx={{ mr: 1 }}
+                        >
+                          Approve
+                        </Button>
+                        <Button
+                          size="small"
+                          variant="outlined"
+                          color="error"
+                          disabled={busyId === payment.id}
+                          onClick={() => handleReject(payment)}
+                        >
+                          Reject
+                        </Button>
+                      </>
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        No action needed
+                      </Typography>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+              {visible.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} align="center" sx={{ color: "text.secondary", py: 3 }}>
+                    No payments found
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
       </Card>
-    </Box>
+    </>
   );
 };
+
+const PaymentsManagement = () => (
+  <Layout adminOnly>
+    <PaymentsContent />
+  </Layout>
+);
 
 export default PaymentsManagement;

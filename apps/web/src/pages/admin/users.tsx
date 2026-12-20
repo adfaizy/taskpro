@@ -1,145 +1,177 @@
-import { useAuth } from "../contexts/AuthContext";
-import { Box, Card, Text, Button, Table, TableRow, TableCell, Chip } from "@mui/material";
-import { useState, useEffect } from "react";
-import { collection, onSnapshot, query, where, doc, getDoc, updateDoc } from "firebase/firestore";
-import { onValue, ref } from "firebase/database";
+import { useState } from "react";
+import {
+  Alert,
+  Box,
+  Button,
+  Card,
+  Chip,
+  MenuItem,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from "@mui/material";
+import { collection, doc, updateDoc } from "firebase/firestore";
+import Layout from "../../components/Layout";
+import { useAuth } from "../../contexts/AuthContext";
+import { db } from "../../lib/firebase";
+import { useCollection } from "../../lib/useCollection";
+import { usePresence } from "../../lib/usePresence";
 
-const UsersManagement = () => {
-  const { userProfile, isAdmin } = useAuth();
-  const [users, setUsers] = useState<any[]>([]);
+const UsersContent = () => {
+  const { userProfile } = useAuth();
+  const users = useCollection(() => collection(db, "users"), []);
+  const presence = usePresence();
   const [search, setSearch] = useState("");
   const [filterRole, setFilterRole] = useState("all");
   const [filterStatus, setFilterStatus] = useState("all");
-  const [editingUser, setEditingUser] = useState<string | null>(null);
-  const [editingData, setEditingData] = useState<any>({});
+  const [actionError, setActionError] = useState("");
 
-  // Fetch users
-  useEffect(() => {
-    if (!isAdmin()) return;
-
-    const usersRef = collection(db, "users");
-    const q = query(usersRef, where("role", "!=", "admin"));
-    const unsub = onSnapshot(q, (snapshot) => {
-      const userList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setUsers(userList);
-    });
-
-    return () => unsub();
-  }, [isAdmin]);
-
-  // Filter users
-  const filteredUsers = users.filter((user) => {
-    const matchesSearch = user.displayName?.toLowerCase().includes(search.toLowerCase()) ||
-      user.email?.toLowerCase().includes(search.toLowerCase());
-    const matchesRole = filterRole === "all" || user.role === filterRole;
-    const matchesStatus = filterStatus === "all" || (user.suspended ? "suspended" : "active");
+  const term = search.trim().toLowerCase();
+  const filteredUsers = users.data.filter((user) => {
+    const matchesSearch =
+      !term ||
+      user.displayName?.toLowerCase().includes(term) ||
+      user.email?.toLowerCase().includes(term);
+    const matchesRole = filterRole === "all" || (user.role || "user") === filterRole;
+    const status = user.suspended ? "suspended" : "active";
+    const matchesStatus = filterStatus === "all" || status === filterStatus;
     return matchesSearch && matchesRole && matchesStatus;
   });
 
-  const handleSuspend = async (userId: string) => {
-    await updateDoc(doc(db, "users", userId), { suspended: true });
-  };
-
-  const handleUnsuspend = async (userId: string) => {
-    await updateDoc(doc(db, "users", userId), { suspended: false });
-  };
-
-  const handleEdit = (userId: string, userData: any) => {
-    setEditingUser(userId);
-    setEditingData(userData);
-  };
-
-  const saveEdit = async () => {
-    if (editingUser && editingData.uid) {
-      await updateDoc(doc(db, "users", editingUser), editingData);
-      setEditingUser(null);
-      setEditingData({});
+  const update = async (userId: string, changes: Record<string, unknown>) => {
+    setActionError("");
+    try {
+      await updateDoc(doc(db, "users", userId), changes);
+    } catch (error: any) {
+      setActionError(error?.message || "Update failed.");
     }
   };
 
   return (
-    <Box sx={{ px: 2, pb: 2 }}>
+    <>
       <Box sx={{ mb: 3 }}>
-        <Text variant="h5">User Management</Text>
-        {isAdmin() ? (
-          <Box sx={{ pt: 1, mb: 2 }}>
-            <Text>Search: <InputBase inputProps={{ placeholder: "Search users..." }} /></Text>
-            <Chip
-              label={`Filter: ${filterRole}`}
-              onClick={() => setFilterRole(filterRole === "all" ? "all" : "all")}
-            />
-            <Chip
-              label={`Status: ${filterStatus}`}
-              onClick={() => setFilterStatus(filterStatus === "all" ? "all" : "all")}
-            />
-          </Box>
-        ) : (
-          <Text sx={{ color: "error" }}>Access denied</Text>
-        )}
+        <Typography variant="h4">User Management</Typography>
+        <Typography color="text.secondary">Total users: {users.data.length}</Typography>
+      </Box>
+
+      {(users.error || actionError) && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {users.error || actionError}
+        </Alert>
+      )}
+
+      <Box sx={{ display: "flex", gap: 2, mb: 2, flexWrap: "wrap" }}>
+        <TextField
+          size="small"
+          label="Search by name or email"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          sx={{ minWidth: 260 }}
+        />
+        <TextField select size="small" label="Role" value={filterRole} onChange={(e) => setFilterRole(e.target.value)}>
+          <MenuItem value="all">All roles</MenuItem>
+          <MenuItem value="user">User</MenuItem>
+          <MenuItem value="admin">Admin</MenuItem>
+        </TextField>
+        <TextField
+          select
+          size="small"
+          label="Status"
+          value={filterStatus}
+          onChange={(e) => setFilterStatus(e.target.value)}
+        >
+          <MenuItem value="all">All statuses</MenuItem>
+          <MenuItem value="active">Active</MenuItem>
+          <MenuItem value="suspended">Suspended</MenuItem>
+        </TextField>
       </Box>
 
       <Card sx={{ p: 2 }}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Name</TableCell>
-              <TableCell>Email</TableCell>
-              <TableCell>Role</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          {filteredUsers.map((user) => (
-            <TableRow key={user.id}>
-              <TableCell component="th">{user.displayName || user.email}</TableCell>
-              <TableCell>{user.email}</TableCell>
-              <TableChip label={user.role} color="primary" size="small" />
-              <TableCell>
-                {user.suspended ? (
-                  <Button variant="outlined" color="secondary" onClick={() => handleUnsuspend(user.id)}>
-                    Unsuspend
-                  </Button>
-                ) : (
-                  <Button variant="outlined" color="secondary" onClick={() => handleSuspend(user.id)}>
-                    Suspend
-                  </Button>
-                )}
-              </TableCell>
-              <TableCell>
-                <Button variant="outlined" onClick={() => handleEdit(user.id, user)}>
-                  Edit
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-          {filteredUsers.length === 0 && <TableRow><TableCell colSpan={5}>No users found</TableCell></TableRow>}
-        </Table>
+        <TableContainer>
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>Name</TableCell>
+                <TableCell>Email</TableCell>
+                <TableCell>Role</TableCell>
+                <TableCell>Online</TableCell>
+                <TableCell>Status</TableCell>
+                <TableCell align="right">Actions</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {filteredUsers.map((user) => {
+                const isSelf = user.id === userProfile?.uid;
+                const role = user.role || "user";
+                return (
+                  <TableRow key={user.id} hover>
+                    <TableCell>{user.displayName || "—"}</TableCell>
+                    <TableCell>{user.email}</TableCell>
+                    <TableCell>
+                      <Chip label={role} color={role === "admin" ? "primary" : "default"} size="small" />
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        label={presence[user.id]?.online ? "Online" : "Offline"}
+                        color={presence[user.id]?.online ? "success" : "default"}
+                        size="small"
+                        variant="outlined"
+                      />
+                    </TableCell>
+                    <TableCell>
+                      <Chip
+                        label={user.suspended ? "Suspended" : "Active"}
+                        color={user.suspended ? "error" : "success"}
+                        size="small"
+                      />
+                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        disabled={isSelf}
+                        onClick={() => update(user.id, { role: role === "admin" ? "user" : "admin" })}
+                        sx={{ mr: 1 }}
+                      >
+                        {role === "admin" ? "Make user" : "Make admin"}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color={user.suspended ? "success" : "error"}
+                        disabled={isSelf}
+                        onClick={() => update(user.id, { suspended: !user.suspended })}
+                      >
+                        {user.suspended ? "Unsuspend" : "Suspend"}
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+              {filteredUsers.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={6} align="center" sx={{ color: "text.secondary", py: 3 }}>
+                    No users found
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
       </Card>
-
-      {/* Edit User Modal */}
-      {editingUser && (
-        <Card sx={{ p: 2, mt: 2 }}>
-          <Text variant="h6">Edit User: {editingUser}</Text>
-          <Box sx={{ pt: 1 }}>
-            <Text>New Role: 
-              <Button variant="outlined" onClick={() => setEditingData({ ...editingData, role: "user" })}>
-                User
-              </Button>
-              <Button variant="outlined" onClick={() => setEditingData({ ...editingData, role: "admin" })}>
-                Admin
-              </Button>
-            </Text>
-            <Button variant="contained" onClick={saveEdit} sx={{ mt: 2 }}>
-              Save Changes
-            </Button>
-          </Box>
-        </Card>
-      )}
-    </Box>
+    </>
   );
 };
+
+const UsersManagement = () => (
+  <Layout adminOnly>
+    <UsersContent />
+  </Layout>
+);
 
 export default UsersManagement;

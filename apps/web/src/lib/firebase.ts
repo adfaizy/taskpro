@@ -1,23 +1,11 @@
-import { initializeApp, cert } from "firebase/app";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
-import { getStorage } from "firebase/storage";
-import { getMessaging } from "firebase/messaging";
-import { getFunctions } from "firebase/functions";
-import { getDatabase } from "firebase/database";
-import {
-  getDocs,
-  doc,
-  setDoc,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  query,
-  where,
-} from "firebase/firestore";
-import { onValue, ref } from "firebase/database";
+import { initializeApp, getApps, FirebaseApp } from "firebase/app";
+import { getAuth, Auth, GoogleAuthProvider } from "firebase/auth";
+import { getFirestore, Firestore } from "firebase/firestore";
+import { getStorage, FirebaseStorage } from "firebase/storage";
+import { getDatabase, Database } from "firebase/database";
 
-// Firebase configuration - use environment variables
+// Firebase web configuration. Values come from the FIREBASE_* variables in .env
+// (exposed to the browser by next.config.js).
 const firebaseConfig = {
   apiKey: process.env.FIREBASE_API_KEY,
   authDomain: process.env.FIREBASE_AUTH_DOMAIN,
@@ -25,58 +13,29 @@ const firebaseConfig = {
   storageBucket: process.env.FIREBASE_STORAGE_BUCKET,
   messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID,
   appId: process.env.FIREBASE_APP_ID,
-  measurementId: process.env.FIREBASE_MEASUREMENT_ID,
+  measurementId: process.env.FIREBASE_MEASUREMENT_ID || undefined,
+  databaseURL: process.env.FIREBASE_DATABASE_URL || undefined,
 };
 
-// Initialize Firebase
-let app;
-let auth;
-let db;
-let storage;
-let messaging;
-let functions;
-let dbRealtime;
+/** True when the required Firebase settings are present in .env. */
+export const isFirebaseConfigured = Boolean(
+  firebaseConfig.apiKey && firebaseConfig.projectId && firebaseConfig.appId
+);
 
-try {
-  app = initializeApp(firebaseConfig);
+let app: FirebaseApp | undefined;
+let auth: Auth;
+let db: Firestore;
+let storage: FirebaseStorage;
+let dbRealtime: Database;
+
+if (isFirebaseConfigured) {
+  app = getApps()[0] ?? initializeApp(firebaseConfig);
   auth = getAuth(app);
   db = getFirestore(app);
   storage = getStorage(app);
-  messaging = getMessaging(app);
-  functions = getFunctions(app);
-  
-  // Realtime Database for online status
   dbRealtime = getDatabase(app);
-} catch (error) {
-  console.error("Firebase initialization error:", error);
-  throw error;
 }
 
-// Export initialized services
-export {
-  app,
-  auth,
-  db,
-  storage,
-  messaging,
-  functions,
-  dbRealtime,
-  GoogleAuthProvider,
-  getAuth,
-  getFirestore,
-  getStorage,
-  getMessaging,
-  getFunctions,
-  getDatabase,
-  cert,
-  getDocs,
-  doc,
-  setDoc,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  query,
-  where,
-  onValue,
-  ref,
-};
+// When Firebase is not configured these stay undefined. The AuthProvider never
+// signs anyone in in that case, and every page that reads data requires a user.
+export { app, auth, db, storage, dbRealtime, GoogleAuthProvider };

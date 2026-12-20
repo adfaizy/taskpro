@@ -1,27 +1,16 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
 import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut as firebaseSignOut,
+  updateProfile as updateAuthProfile,
   onAuthStateChanged,
-  User,
-  UserCredential,
 } from "firebase/auth";
-import {
-  getFirestore,
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  collection,
-  addDoc,
-  query,
-  where,
-  onSnapshot,
-} from "firebase/firestore";
-import { auth, db, storage, dbRealtime } from "../lib/firebase";
+import { doc, getDoc, setDoc, updateDoc } from "firebase/firestore";
+import { ref, onValue, set, onDisconnect, serverTimestamp } from "firebase/database";
+import { auth, db, dbRealtime, isFirebaseConfigured } from "../lib/firebase";
 
-// Types
 export type UserRole = "admin" | "user";
 
 export interface UserProfile {
@@ -33,185 +22,173 @@ export interface UserProfile {
   lastLogin: Date;
   online: boolean;
   lastSeen: Date | null;
+  suspended?: boolean;
 }
 
-// Auth Context
-const AuthContext = createContext<UserProfile | null>(null);
+interface AuthContextValue {
+  userProfile: UserProfile | null;
+  loading: boolean;
+  configured: boolean;
+  isAdmin: () => boolean;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (email: string, password: string, displayName: string) => Promise<void>;
+  signOut: () => Promise<void>;
+  resetPassword: (email: string) => Promise<void>;
+  updateProfile: (updates: Partial<UserProfile>) => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+const NOT_CONFIGURED =
+  "Firebase is not configured. Copy .env.example to .env and fill in your Firebase project settings.";
+
+const toDate = (value: any): Date | null => {
+  if (!value) return null;
+  if (typeof value.toDate === "function") return value.toDate();
+  const d = new Date(value);
+  return isNaN(d.getTime()) ? null : d;
+};
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [isInitialized, setIsInitialized] = useState(true);
+  const [loading, setLoading] = useState(isFirebaseConfigured);
 
-  // Initialize auth state
+  // Track the signed-in Firebase user and load their profile from Firestore.
   useEffect(() => {
+    if (!isFirebaseConfigured) return;
+
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      if (firebaseUser) {
-        // User is signed in
+      try {
+        if (!firebaseUser) {
+          setUserProfile(null);
+          return;
+        }
         const userRef = doc(db, "users", firebaseUser.uid);
         const userSnap = await getDoc(userRef);
 
         if (userSnap.exists()) {
-          const userData = userSnap.data() as UserProfile;
+          const data = userSnap.data();
           setUserProfile({
             uid: firebaseUser.uid,
             email: firebaseUser.email,
-            displayName: firebaseUser.displayName,
-            role: userData.role || "user",
-            createdAt: userData.createdAt?.toDate() || new Date(),
+            displayName: data.displayName ?? firebaseUser.displayName,
+            role: data.role === "admin" ? "admin" : "user",
+            createdAt: toDate(data.createdAt) ?? new Date(),
             lastLogin: new Date(),
-            online: userData.online || false,
-            lastSeen: userData.lastSeen?.toDate() || null,
+            online: true,
+            lastSeen: toDate(data.lastSeen),
+            suspended: Boolean(data.suspended),
           });
         } else {
-          // Create new user profile
           const newUser: UserProfile = {
             uid: firebaseUser.uid,
             email: firebaseUser.email,
             displayName: firebaseUser.displayName,
-            role: "user", // Default role
+            role: "user",
             createdAt: new Date(),
             lastLogin: new Date(),
-            online: false,
+            online: true,
             lastSeen: null,
           };
-
           await setDoc(userRef, newUser);
           setUserProfile(newUser);
         }
-      } else {
-        // User is signed out
+      } catch (error) {
+        console.error("Error loading user profile:", error);
         setUserProfile(null);
+      } finally {
+        setLoading(false);
       }
-      setIsInitialized(false);
     });
 
     return () => unsub();
   }, []);
 
-  // Online/Offline status using Realtime Database
+  // Online/offline presence in the Realtime Database.
+  const uid = userProfile?.uid;
   useEffect(() => {
-    if (!userProfile) return;
+    if (!isFirebaseConfigured || !uid) return;
 
-    const userStatusRef = ref(dbRealtime, `status/${userProfile.uid}`);
-    onValue(userStatusRef, (snap) => {
-      if (snap.exists()) {
-        setUserProfile((prev) => ({
-          ...prev,
-          online: snap.val().online === true,
-          lastSeen: snap.val().lastSeen ? new Date(snap.val().lastSeen) : null,
-        }));
-      }
+    const statusRef = ref(dbRealtime, `status/${uid}`);
+    const connectedRef = ref(dbRealtime, ".info/connected");
+
+    const unsub = onValue(connectedRef, (snap) => {
+      if (snap.val() !== true) return;
+      onDisconnect(statusRef)
+        .set({ online: false, lastSeen: serverTimestamp() })
+        .then(() => set(statusRef, { online: true, lastSeen: serverTimestamp() }))
+        .catch((error) => console.error("Presence error:", error));
     });
 
-    // Set user as online when window is focused
-    const handleFocus = () => {
-      setUserProfile((prev) => ({ ...prev, online: true }));
-      setDoc(userStatusRef, {
-        online: true,
-        lastSeen: new Date().toISOString(),
-      });
+    return () => unsub();
+  }, [uid]);
+
+  const isAdmin = useCallback(() => userProfile?.role === "admin", [userProfile]);
+
+  const requireConfig = () => {
+    if (!isFirebaseConfigured) throw new Error(NOT_CONFIGURED);
+  };
+
+  const signIn = async (email: string, password: string) => {
+    requireConfig();
+    await signInWithEmailAndPassword(auth, email, password);
+  };
+
+  const signUp = async (email: string, password: string, displayName: string) => {
+    requireConfig();
+    const cred = await createUserWithEmailAndPassword(auth, email, password);
+    if (displayName) await updateAuthProfile(cred.user, { displayName });
+
+    const profile: UserProfile = {
+      uid: cred.user.uid,
+      email,
+      displayName: displayName || null,
+      role: "user",
+      createdAt: new Date(),
+      lastLogin: new Date(),
+      online: true,
+      lastSeen: null,
     };
-
-    const handleBlur = () => {
-      setUserProfile((prev) => ({ ...prev, online: false }));
-      setDoc(userStatusRef, {
-        online: false,
-        lastSeen: new Date().toISOString(),
-      });
-    };
-
-    window.addEventListener("focus", handleFocus);
-    window.addEventListener("blur", handleBlur);
-
-    return () => {
-      window.removeEventListener("focus", handleFocus);
-      window.removeEventListener("blur", handleBlur);
-    };
-  }, [userProfile]);
-
-  // Get current user role
-  const getUserRole = (): UserRole => {
-    return userProfile?.role || "user";
+    await setDoc(doc(db, "users", cred.user.uid), profile);
+    setUserProfile(profile);
   };
 
-  // Check if user is admin
-  const isAdmin = (): boolean => {
-    return userProfile?.role === "admin";
-  };
-
-  // Sign in with email and password
-  const signIn = async (email: string, password: string): Promise<UserCredential | null> => {
-    try {
-      const result = await signInWithEmailAndPassword(auth, email, password);
-      // Trigger re-fetch after sign in
-      return result;
-    } catch (error) {
-      console.error("Sign in error:", error);
-      return null;
-    }
-  };
-
-  // Sign up with email and password
-  const signUp = async (email: string, password: string, displayName: string): Promise<UserCredential | null> => {
-    try {
-      const userCred = await createUserWithEmailAndPassword(auth, email, password);
-
-      // Create user profile
-      const userProfile: UserProfile = {
-        uid: userCred.user.uid,
-        email,
-        displayName,
-        role: "user",
-        createdAt: new Date(),
-        lastLogin: new Date(),
-        online: false,
-        lastSeen: null,
-      };
-
-      await setDoc(doc(db, "users", userCred.user.uid), userProfile);
-      setUserProfile(userProfile);
-      return userCred;
-    } catch (error) {
-      console.error("Sign up error:", error);
-      return null;
-    }
-  };
-
-  // Sign out
   const signOut = async () => {
-    try {
-      await firebaseSignOut(auth);
-      // Update online status
-      if (userProfile) {
-        const userStatusRef = ref(dbRealtime, `status/${userProfile.uid}`);
-        await setDoc(userStatusRef, {
-          online: false,
-          lastSeen: new Date().toISOString(),
-        });
-      }
-      setUserProfile(null);
-      return true;
-    } catch (error) {
-      console.error("Sign out error:", error);
-      return false;
+    if (!isFirebaseConfigured) return;
+    if (uid) {
+      await set(ref(dbRealtime, `status/${uid}`), { online: false, lastSeen: serverTimestamp() }).catch(
+        () => undefined
+      );
     }
+    await firebaseSignOut(auth);
+    setUserProfile(null);
   };
 
-  // Update user profile
+  const resetPassword = async (email: string) => {
+    requireConfig();
+    await sendPasswordResetEmail(auth, email);
+  };
+
   const updateProfile = async (updates: Partial<UserProfile>) => {
-    if (!userProfile) return false;
-
+    if (!userProfile) return;
     await updateDoc(doc(db, "users", userProfile.uid), updates);
-    setUserProfile((prev) => (prev ? { ...prev, ...updates } : null));
-    return true;
+    setUserProfile((prev) => (prev ? { ...prev, ...updates } : prev));
   };
-
-  if (isInitialized) {
-    return <div>Initializing...</div>;
-  }
 
   return (
-    <AuthContext.Provider value={userProfile}>
+    <AuthContext.Provider
+      value={{
+        userProfile,
+        loading,
+        configured: isFirebaseConfigured,
+        isAdmin,
+        signIn,
+        signUp,
+        signOut,
+        resetPassword,
+        updateProfile,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

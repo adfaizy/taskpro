@@ -1,104 +1,122 @@
-import { useState } from "react";
-import { Box, Card, Text, Input, Button } from "@mui-material";
+import { useState, FormEvent } from "react";
+import { Box, Card, Typography, TextField, Button, MenuItem, Alert } from "@mui/material";
+import { addDoc, collection, serverTimestamp } from "firebase/firestore";
 import { useAuth } from "../contexts/AuthContext";
-import { addDoc, collection } from "firebase/firestore";
 import { db } from "../lib/firebase";
 
-interface TaskFormProps {
-  onTaskCreated: (task: any) => void;
+export interface AssignableUser {
+  id: string;
+  displayName?: string | null;
+  email?: string | null;
 }
 
-const TaskForm = ({ onTaskCreated }: TaskFormProps) => {
-  const { userProfile } = useAuth();
-  const [formData, setFormData] = useState({
-    title: "",
-    description: "",
-    status: "pending",
-    priority: "medium",
-    assignedTo: "",
-    dueDate: "",
-  });
+interface TaskFormProps {
+  onTaskCreated?: () => void;
+  /** Users the task can be assigned to. When omitted, the task is assigned to its creator. */
+  users?: AssignableUser[];
+}
 
-  const handleChange = (e: any) => {
+const emptyTask = {
+  title: "",
+  description: "",
+  status: "pending",
+  priority: "medium",
+  assignedTo: "",
+  dueDate: "",
+};
+
+const TaskForm = ({ onTaskCreated, users }: TaskFormProps) => {
+  const { userProfile } = useAuth();
+  const [formData, setFormData] = useState(emptyTask);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     const { name, value } = e.target;
-    setFormData({ ...formData, [name]: value });
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = async (e: any) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!userProfile) return;
+    if (!userProfile || !formData.title.trim()) return;
 
+    setSaving(true);
+    setError("");
     try {
       await addDoc(collection(db, "tasks"), {
         ...formData,
+        title: formData.title.trim(),
+        assignedTo: formData.assignedTo || userProfile.uid,
         ownerId: userProfile.uid,
-        createdAt: new Date(),
-        updatedAt: new Date(),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       });
-      setFormData({
-        title: "",
-        description: "",
-        status: "pending",
-        priority: "medium",
-        assignedTo: "",
-        dueDate: "",
-      });
-      onTaskCreated();
-    } catch (error) {
-      console.error("Error creating task:", error);
+      setFormData(emptyTask);
+      onTaskCreated?.();
+    } catch (err: any) {
+      console.error("Error creating task:", err);
+      setError(err?.message || "Could not create the task.");
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <Card sx={{ p: 2, mb: 2, width: "100%", maxWidth: 600 }}>
-      <Text variant="h5">Create New Task</Text>
-      <form onSubmit={handleSubmit}>
-        <Box sx={{ pt: 1, mb: 2 }}>
-          <Input
-            label="Title"
-            name="title"
-            value={formData.title}
-            onChange={handleChange}
-            sx={{ mb: 1, width: "100%" }}
-          />
-          <Input
-            label="Description"
-            name="description"
-            value={formData.description}
-            onChange={handleChange}
-            sx={{ mb: 1, width: "100%" }}
-            multiline
-            rows={3}
-          />
-        </Box>
-        <Box sx={{ pt: 1, mb: 2, display: "flex", flexDirection: "column" }}>
-          <Input
-            label="Priority"
-            name="priority"
-            value={formData.priority}
-            onChange={handleChange}
-            sx={{ mb: 1, width: "100%" }}
-          />
-          <Input
-            label="Assigned To (UID)"
-            name="assignedTo"
-            value={formData.assignedTo}
-            onChange={handleChange}
-            sx={{ mb: 1, width: "100%" }}
-          />
-          <Input
+    <Card sx={{ p: 3, mb: 3 }}>
+      <Typography variant="h6" sx={{ mb: 2 }}>
+        Create New Task
+      </Typography>
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+      <Box component="form" onSubmit={handleSubmit} sx={{ display: "grid", gap: 2 }}>
+        <TextField label="Title" name="title" value={formData.title} onChange={handleChange} required fullWidth />
+        <TextField
+          label="Description"
+          name="description"
+          value={formData.description}
+          onChange={handleChange}
+          multiline
+          rows={3}
+          fullWidth
+        />
+        <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" } }}>
+          <TextField select label="Priority" name="priority" value={formData.priority} onChange={handleChange}>
+            <MenuItem value="low">Low</MenuItem>
+            <MenuItem value="medium">Medium</MenuItem>
+            <MenuItem value="high">High</MenuItem>
+          </TextField>
+          {users ? (
+            <TextField select label="Assign To" name="assignedTo" value={formData.assignedTo} onChange={handleChange}>
+              <MenuItem value="">Myself</MenuItem>
+              {users.map((u) => (
+                <MenuItem key={u.id} value={u.id}>
+                  {u.displayName || u.email || u.id}
+                </MenuItem>
+              ))}
+            </TextField>
+          ) : (
+            <TextField select label="Status" name="status" value={formData.status} onChange={handleChange}>
+              <MenuItem value="pending">Pending</MenuItem>
+              <MenuItem value="in-progress">In progress</MenuItem>
+              <MenuItem value="completed">Completed</MenuItem>
+            </TextField>
+          )}
+          <TextField
             label="Due Date"
             name="dueDate"
             type="date"
             value={formData.dueDate}
             onChange={handleChange}
-            sx={{ width: "100%" }}
+            InputLabelProps={{ shrink: true }}
           />
-          <Button type="submit" variant="contained" sx={{ mt: 2, width: "100%" }}>
-            Create Task
-          </Button>
         </Box>
-      </form>
+        <Button type="submit" variant="contained" disabled={saving}>
+          {saving ? "Creating..." : "Create Task"}
+        </Button>
+      </Box>
     </Card>
   );
 };

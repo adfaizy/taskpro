@@ -1,100 +1,79 @@
-import { useAuth } from "../contexts/AuthContext";
-import { Box, Card, Text, Button, Table, TableRow, TableChip } from "@mui/material";
-import { useEffect, useState } from "react";
-import { collection, onSnapshot, query, where } from "firebase/firestore";
-import { db } from "../lib/firebase";
+import { Alert, Box, Card, Typography } from "@mui/material";
+import { collection, doc, query, serverTimestamp, updateDoc, where } from "firebase/firestore";
+import Layout from "../../components/Layout";
+import TaskForm from "../../components/TaskForm";
+import TaskTable from "../../components/TaskTable";
+import { useAuth } from "../../contexts/AuthContext";
+import { db } from "../../lib/firebase";
+import { useCollection } from "../../lib/useCollection";
 
-const UserDashboard = () => {
-  const { userProfile, isAdmin } = useAuth();
-  const [tasks, setTasks] = useState<any[]>([]);
-  const [myTasks, setMyTasks] = useState<any[]>([]);
+const UserDashboardContent = () => {
+  const { userProfile } = useAuth();
+  const uid = userProfile?.uid;
 
-  // Fetch all tasks visible to user
-  useEffect(() => {
-    if (!userProfile) return;
+  const assigned = useCollection(
+    () => (uid ? query(collection(db, "tasks"), where("assignedTo", "==", uid)) : null),
+    [uid]
+  );
+  const created = useCollection(
+    () => (uid ? query(collection(db, "tasks"), where("ownerId", "==", uid)) : null),
+    [uid]
+  );
 
-    // Fetch tasks assigned to this user or owned by them
-    const tasksQuery = query(collection(db, "tasks"), where("assignedTo", "==", userProfile.uid));
-    const ownedQuery = query(collection(db, "tasks"), where("ownerId", "==", userProfile.uid));
+  const handleStatusChange = async (taskId: string, status: string) => {
+    try {
+      await updateDoc(doc(db, "tasks", taskId), { status, updatedAt: serverTimestamp() });
+    } catch (error) {
+      console.error("Error updating task:", error);
+    }
+  };
 
-    const unsub1 = onSnapshot(tasksQuery, (snapshot) => {
-      const taskList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setTasks(taskList);
-    });
-
-    const unsub2 = onSnapshot(ownedQuery, (snapshot) => {
-      const ownedList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setMyTasks(ownedList);
-    });
-
-    return () => {
-      unsub1();
-      unsub2();
-    };
-  }, [userProfile]);
+  const names = uid ? { [uid]: "Me" } : {};
+  const error = assigned.error || created.error;
 
   return (
-    <Box sx={{ px: 2, pb: 2 }}>
+    <>
       <Box sx={{ mb: 3 }}>
-        <Text variant="h5">My Tasks</Text>
-        {userProfile ? (
-          <Box>
-            <Text>My assigned tasks: {tasks.length}</Text>
-            <Text>My created tasks: {myTasks.length}</Text>
-          </Box>
-        ) : (
-          <Text sx={{ color: "error" }}>Please log in</Text>
-        )}
+        <Typography variant="h4">My Tasks</Typography>
+        <Typography color="text.secondary">
+          Assigned to me: {assigned.data.length} · Created by me: {created.data.length}
+        </Typography>
       </Box>
 
-      <Card sx={{ p: 2 }}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Title</TableCell>
-              <TableCell>Assigned To</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Priority</TableCell>
-              <TableCell>Due Date</TableCell>
-            </TableRow>
-          </TableHead>
-          {tasks.map((task) => (
-            <TableRow key={task.id}>
-              <TableCell>{task.title}</TableCell>
-              <TableCell>{task.assignedTo ? "User" : "Unassigned"}</TableCell>
-              <Text variant="body1">{task.status}</Text>
-              <Chip label={task.priority} size="small" />
-              <TableCell>{task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "No due date"}</TableCell>
-            </TableRow>
-          ))}
-          {tasks.length === 0 && <TableRow><TableCell colSpan={6}>No tasks found</TableCell></TableRow>}
-        </Table>
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+
+      <TaskForm />
+
+      <Card sx={{ p: 2, mb: 3 }}>
+        <Typography variant="h6" sx={{ mb: 1 }}>
+          Assigned to Me
+        </Typography>
+        <TaskTable tasks={assigned.data} userNames={names} onStatusChange={handleStatusChange} />
       </Card>
 
-      <Card sx={{ p: 2, mt: 3 }}>
-        <Text variant="h6">My Created Tasks</Text>
-        {myTasks.length > 0 ? (
-          {myTasks.map((task) => (
-            <TableRow key={task.id}>
-              <TableCell>{task.title}</TableCell>
-              <TableCell>{task.assignedTo ? "Assigned to user" : "Unassigned"}</TableCell>
-              <Text variant="body1">{task.status}</Text>
-              <Chip label={task.priority} size="small" />
-              <TableCell>{task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "No due date"}</TableCell>
-            </TableRow>
-          ))} : (
-            <Text>No tasks created yet</Text>
-          )}
-        </Box>
+      <Card sx={{ p: 2 }}>
+        <Typography variant="h6" sx={{ mb: 1 }}>
+          Created by Me
+        </Typography>
+        <TaskTable
+          tasks={created.data}
+          userNames={names}
+          onStatusChange={handleStatusChange}
+          emptyText="No tasks created yet"
+        />
       </Card>
-    </Box>
+    </>
   );
 };
+
+const UserDashboard = () => (
+  <Layout>
+    <UserDashboardContent />
+  </Layout>
+);
 
 export default UserDashboard;

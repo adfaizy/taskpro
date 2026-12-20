@@ -1,63 +1,31 @@
-import { useAuth } from "../contexts/AuthContext";
-import { Box, Card, Text, Button, Table, TableRow, TableCell, Select, MenuItem } from "@mui/material";
-import { useState, useEffect } from "react";
-import { collection, onSnapshot, query, where, doc, addDoc, updateDoc, deleteDoc } from "firebase/firestore";
-import { db } from "../lib/firebase";
+import { useMemo } from "react";
+import { Alert, Box, Card, Typography } from "@mui/material";
+import { collection, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import Layout from "../../components/Layout";
+import TaskForm from "../../components/TaskForm";
+import TaskTable from "../../components/TaskTable";
+import { db } from "../../lib/firebase";
+import { useCollection } from "../../lib/useCollection";
 
-const TasksManagement = () => {
-  const { userProfile } = useAuth();
-  const [tasks, setTasks] = useState<any[]>([]);
-  const [newTask, setNewTask] = useState({
-    title: "",
-    description: "",
-    status: "pending",
-    priority: "medium",
-    assignedTo: "",
-    dueDate: "",
-    ownerId: userProfile?.uid,
-  });
-  const [editingTask, setEditingTask] = useState<string | null>(null);
+const TasksContent = () => {
+  const tasks = useCollection(() => collection(db, "tasks"), []);
+  const users = useCollection(() => collection(db, "users"), []);
 
-  // Fetch tasks
-  useEffect(() => {
-    const tasksRef = collection(db, "tasks");
-    const unsub = onSnapshot(tasksRef, (snapshot) => {
-      const taskList = snapshot.docs.map((doc) => ({
-        id: doc.id,
-        ...doc.data(),
-      }));
-      setTasks(taskList);
-    });
+  const userNames = useMemo(
+    () => Object.fromEntries(users.data.map((u: any) => [u.id, u.displayName || u.email || u.id])),
+    [users.data]
+  );
 
-    return () => unsub();
-  }, []);
-
-  const handleCreateTask = async () => {
+  const handleStatusChange = async (taskId: string, status: string) => {
     try {
-      await addDoc(collection(db, "tasks"), newTask);
-      setNewTask({
-        title: "",
-        description: "",
-        status: "pending",
-        priority: "medium",
-        assignedTo: "",
-        dueDate: "",
-        ownerId: userProfile?.uid,
-      });
-    } catch (error) {
-      console.error("Error creating task:", error);
-    }
-  };
-
-  const handleUpdateTask = async (taskId: string, updates: any) => {
-    try {
-      await updateDoc(doc(db, "tasks", taskId), updates);
+      await updateDoc(doc(db, "tasks", taskId), { status, updatedAt: serverTimestamp() });
     } catch (error) {
       console.error("Error updating task:", error);
     }
   };
 
-  const handleDeleteTask = async (taskId: string) => {
+  const handleDelete = async (taskId: string) => {
+    if (!window.confirm("Delete this task?")) return;
     try {
       await deleteDoc(doc(db, "tasks", taskId));
     } catch (error) {
@@ -66,54 +34,36 @@ const TasksManagement = () => {
   };
 
   return (
-    <Box sx={{ px: 2, pb: 2 }}>
+    <>
       <Box sx={{ mb: 3 }}>
-        <Text variant="h5">Task Management</Text>
-        {userProfile?.role === "admin" ? (
-          <>
-            <Box sx={{ pt: 1, mb: 2 }}>
-              <Button variant="contained" onClick={() => console.log("Add task")}>
-                Create Task
-              </Button>
-            </Box>
-          </>
-        ) : (
-          <Text sx={{ color: "error" }}>Access denied</Text>
-        )}
+        <Typography variant="h4">Task Management</Typography>
+        <Typography color="text.secondary">Total tasks: {tasks.data.length}</Typography>
       </Box>
 
+      {tasks.error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {tasks.error}
+        </Alert>
+      )}
+
+      <TaskForm users={users.data} />
+
       <Card sx={{ p: 2 }}>
-        <Table>
-          <TableHead>
-            <TableRow>
-              <TableCell>Title</TableCell>
-              <TableCell>Assigned To</TableCell>
-              <TableCell>Status</TableCell>
-              <TableCell>Priority</TableCell>
-              <TableCell>Due Date</TableCell>
-              <TableCell>Actions</TableCell>
-            </TableRow>
-          </TableHead>
-          {tasks.map((task) => (
-            <TableRow key={task.id}>
-              <TableCell>{task.title}</TableCell>
-              <TableCell>{task.assignedTo ? "User " + task.assignedTo.substring(0, 8) : "Unassigned"}</TableCell>
-              <Text variant="body1">{task.status}</Text>
-              <Chip label={task.priority} size="small" />
-              <TableCell>{task.dueDate ? new Date(task.dueDate).toLocaleDateString() : "No due date"}</TableCell>
-              <TableCell>
-                <Button variant="outlined" size="small">Edit</Button>
-                <Button variant="outlined" size="small" color="error" onClick={() => handleDeleteTask(task.id)}>
-                  Delete
-                </Button>
-              </TableCell>
-            </TableRow>
-          ))}
-          {tasks.length === 0 && <TableRow><TableCell colSpan={6}>No tasks found</TableCell></TableRow>}
-        </Table>
+        <TaskTable
+          tasks={tasks.data}
+          userNames={userNames}
+          onStatusChange={handleStatusChange}
+          onDelete={handleDelete}
+        />
       </Card>
-    </Box>
+    </>
   );
 };
+
+const TasksManagement = () => (
+  <Layout adminOnly>
+    <TasksContent />
+  </Layout>
+);
 
 export default TasksManagement;
